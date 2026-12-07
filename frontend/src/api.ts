@@ -37,11 +37,16 @@ export interface Defect {
   closed_at: number | null;
   close_note: string | null;
   config: string;
+  error_code: string | null;
   repro_steps: string;
   expected_result: string;
   actual_result: string;
+  withdraw_note: string | null;
   reporter: User;
   repro_attempts: { id: number; verdict: string; note: string; created_at: number }[];
+  group_memberships: {
+    group_id: number; state: string; decide_note: string | null; version_scope: string[];
+  }[];
   coverage: Coverage[];
 }
 
@@ -85,6 +90,7 @@ export interface Build {
   candidate_state: string;
   candidate_note: string | null;
   approved_at: number | null;
+  scope_configs: string[] | null;
   qa_summary: QaSummary;
 }
 
@@ -186,6 +192,132 @@ export interface ProtocolInfo {
   rules: string[];
   sample: Record<string, unknown>;
   tradeoff: string;
+}
+
+// --- 重复缺陷关联与拆分（集中式内部修复主项） ---
+
+export interface DuplicateCandidate {
+  defect_id: number;
+  other_defect_id: number;
+  other_key: string;
+  other_title: string;
+  other_status: string;
+  other_customer: string | null;
+  other_error_code: string | null;
+  title_score: number;
+  error_code_score: number;
+  repro_score: number;
+  overall_score: number;
+  match_detail: Record<string, unknown>;
+  hint: string;
+}
+
+export interface MembershipView {
+  membership_id: number;
+  defect_id: number;
+  defect_key: string;
+  title: string;
+  status: string;
+  error_code: string | null;
+  customer: string | null;
+  reporter: User;
+  config: string;
+  affected_versions: string[];
+  membership_state: string;
+  version_scope: string[];
+  config_scope: string;
+  decide_note: string | null;
+  remove_reason: string | null;
+  decided_by: User | null;
+  decided_at: number | null;
+  coverage: Coverage[];
+}
+
+export interface GroupOpinion {
+  id: number;
+  defect_id: number | null;
+  opinion: string;
+  reason: string;
+  created_at: number;
+  author: User;
+}
+
+export interface SummaryView {
+  id: number;
+  source_defect_id: number;
+  source_defect_key: string;
+  body: string;
+  state: string;
+  approved_at: number | null;
+  created_at: number;
+  disclosures: { customer: string; created_at: number }[];
+  flags: { reason: string; created_at: number }[];
+}
+
+export interface ReportProgress {
+  defect_id: number;
+  defect_key: string;
+  customer: string | null;
+  defect_status: string;
+  config_key: string;
+  mapping_active: boolean;
+  config_accepted: boolean;
+  evidence_adopted: boolean;
+  coverage: Coverage[];
+  install_blocked: boolean;
+}
+
+export interface FixMaster {
+  id: number;
+  master_no: string;
+  group_id: number;
+  title: string;
+  state: string;
+  created_at: number;
+  anchor_defect_id: number;
+  anchor_defect_key: string;
+  owner: User;
+  acceptances: {
+    id: number; config_key: string; state: string; build_id: number | null;
+    build_no: string | null; run_id: number | null; accepted_at: number | null; note: string | null;
+  }[];
+  mappings: { id: number; defect_id: number; defect_key: string; config_key: string; active: boolean }[];
+  adoptions: {
+    id: number; defect_id: number; defect_key: string; build_id: number; build_no: string;
+    config_key: string; run_id: number | null; adopted_by: User; created_at: number;
+  }[];
+  report_progress: ReportProgress[];
+}
+
+export interface SplitPreviewItem {
+  defect_id: number;
+  defect_key: string;
+  would_deactivate_mappings: { master_id: number; config_key: string; active: boolean }[];
+  exclusive_evidence_to_move: { build_no: string; config_key: string }[];
+  shared_evidence_kept: string[];
+  note: string;
+}
+
+export interface DefectGroup {
+  id: number;
+  group_no: string;
+  title: string;
+  state: string;
+  member_counts: Record<string, number>;
+  total_members: number;
+  product_id?: number;
+  owner?: User | null;
+  created_at?: number;
+  memberships?: MembershipView[];
+  candidates?: {
+    id: number; defect_id: number; other_defect_id: number;
+    title_score: number; error_code_score: number; repro_score: number;
+    overall_score: number; match_detail: Record<string, unknown>;
+  }[];
+  opinions?: GroupOpinion[];
+  summaries?: SummaryView[];
+  masters?: FixMaster[];
+  split_preview?: { confirmed_reports: number; items: SplitPreviewItem[] };
 }
 
 let currentUser = "";

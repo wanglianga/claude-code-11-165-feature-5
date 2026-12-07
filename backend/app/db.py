@@ -11,7 +11,7 @@ import os
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
-DB_PATH = os.environ.get("APP_DB_PATH", "/workspace/165/data/app.db")
+DB_PATH = os.environ.get("APP_DB_PATH", "/workspace/165-feature-5/data/app.db")
 os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
 
 engine = create_engine(

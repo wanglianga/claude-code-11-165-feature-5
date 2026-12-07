@@ -20,9 +20,11 @@ def seed() -> None:
             m.User(name="bob", display_name="报告人 Bob（Globex 客户）", role="reporter", customer="Globex"),
             m.User(name="devlin", display_name="开发者 Devlin", role="developer", customer=None),
             m.User(name="devra", display_name="开发者 Devra", role="developer", customer=None),
-            m.User(name="quinn", display_name="QA Quinn", role="qa", customer=None),
+            m.User(name="quinn", display_name="技术负责人/QA Quinn", role="qa", customer=None),
             m.User(name="rita", display_name="发布员 Rita", role="release", customer=None),
             m.User(name="sam", display_name="客服 Sam", role="support", customer=None),
+            # 第三客户（样例 C）：追加在末尾以保持既有账号 ID 稳定
+            m.User(name="carol", display_name="报告人 Carol（Initech 客户）", role="reporter", customer="Initech"),
         ]
         db.add_all(users)
         db.flush()

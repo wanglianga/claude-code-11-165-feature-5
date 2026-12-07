@@ -18,12 +18,19 @@ export function Card({ title, children, extra }: {
 
 const STATE_COLORS: Record<string, string> = {
   passed: "ok", approved: "ok", success: "ok", CLOSED: "ok",
+  accepted: "ok", confirmed: "ok", ready: "ok", active: "ok",
   failed: "bad", mismatch: "bad", isolation_failed: "bad",
-  QA_REJECTED: "bad", failed_pending_info: "warn", NEED_INFO: "warn",
+  QA_REJECTED: "bad", rejected: "bad", removed: "bad",
+  flagged: "bad", WITHDRAWN: "bad",
+  failed_pending_info: "warn", NEED_INFO: "warn",
   timeout_pending: "warn", queued: "warn", PARTIALLY_CLOSED: "warn",
+  pending: "warn", undetermined: "warn", proposed: "warn",
+  ready_partial: "warn", blocked: "warn",
   running: "info", testing: "info", clearing_installing: "info",
   CANDIDATE_APPROVED: "info", OPEN: "info", REPRODUCED: "info",
-  IN_FIX: "info", pending: "muted", none: "muted",
+  IN_FIX: "info", qa_blocked: "info", open: "info",
+  dissolved: "info", merge: "ok", keep_separate: "warn",
+  none: "muted",
 };
 
 export function Badge({ value }: { value: string }) {

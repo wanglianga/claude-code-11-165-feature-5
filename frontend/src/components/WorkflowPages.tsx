@@ -234,7 +234,8 @@ export function DefectReleasePanel({ ctx, defect, builds }: {
 }) {
   const me = ctx.data.me;
   const [installForm, setInstallForm] = useState({
-    build_id: builds[0]?.id ?? 0, target_customer: defect.reporter.customer ?? "Acme",
+    build_id: builds[0]?.id ?? 0, defect_id: defect.id,
+    target_customer: defect.reporter.customer ?? "Acme",
     target_version: defect.affected_versions[0] ?? "", requested_config: "web-chrome",
     returned_build_no: "", returned_config: "", force_fail: false,
   });
@@ -246,7 +247,8 @@ export function DefectReleasePanel({ ctx, defect, builds }: {
       {me.role === "release" && (
         <Card title="发布员：候选批准门禁">
           <p className="small muted">
-            全部必验项对<b>同一构建</b>通过、且构建快照与当前支持配置集合一致，才能批准。
+            全部必验项对<b>同一构建</b>通过、且构建快照与当前支持配置集合一致，才能整构建批准；
+            集中式主项可<b>按配置范围批准</b>，范围外配置的客户保持阻塞。
           </p>
           {builds.map((b) => (
             <div key={b.id} className="msg">
@@ -258,11 +260,24 @@ export function DefectReleasePanel({ ctx, defect, builds }: {
                   阻塞 {b.qa_summary.blocking_configs.join(",") || "无"} ·
                   缺失 {b.qa_summary.missing_configs.join(",") || "无"}
                 </span>
+              </div>
+              <div className="row">
                 <button disabled={b.candidate_state === "approved"}
                   onClick={() => act(ctx, () => api.post(`/api/builds/${b.id}/approve`,
-                    { note: "发布员确认全配置同构建通过" }), "候选已批准")}>
-                  批准为候选</button>
+                    { note: "发布员确认全配置同构建通过" }), "候选已整构建批准")}>
+                  整构建批准</button>
+                <input id={`scope-${b.id}`} placeholder="按范围批准，逗号分隔如 web-chrome"
+                  className="small" style={{ flex: 1 }} />
+                <button className="secondary" disabled={b.candidate_state === "approved"}
+                  onClick={() => {
+                    const raw = (document.getElementById(`scope-${b.id}`) as HTMLInputElement).value;
+                    const scope_configs = raw.split(",").map((s) => s.trim()).filter(Boolean);
+                    act(ctx, () => api.post(`/api/builds/${b.id}/approve`,
+                      { scope_configs, note: "按配置范围批准，范围外保持阻塞" }),
+                      "已按范围批准（不影响其他配置客户）");
+                  }}>按配置范围批准</button>
               </div>
+              {b.scope_configs && <div className="small muted">已冻结批准范围：{b.scope_configs.join(", ")}</div>}
             </div>
           ))}
         </Card>
@@ -270,6 +285,17 @@ export function DefectReleasePanel({ ctx, defect, builds }: {
 
       {me.role === "release" && (
         <Card title="发布员：模拟目标安装（不碰真实机器）">
+          <Field label="回证的成员报告（主项下每客户各自登记）">
+            <select value={installForm.defect_id}
+              onChange={(e) => setInstallForm({ ...installForm, defect_id: Number(e.target.value) })}>
+                <option value={defect.id}>{defect.key}（本报告）</option>
+                {(ctx.data.groups.flatMap((g) => g.memberships ?? []).filter(
+                  (m) => m.membership_state === "confirmed")).map((m) => (
+                  <option key={m.defect_id} value={m.defect_id}>
+                    {m.defect_key} · {m.customer} · {m.config}</option>
+                ))}
+            </select>
+          </Field>
           <Field label="已批准构建">
             <select value={installForm.build_id}
               onChange={(e) => setInstallForm({ ...installForm, build_id: Number(e.target.value) })}>
@@ -344,7 +370,40 @@ export function DefectReleasePanel({ ctx, defect, builds }: {
           ))}
         </Card>
       )}
+
+      {me.role === "support" && <CorrectionCard ctx={ctx} defect={defect} />}
     </div>
+  );
+}
+
+function CorrectionCard({ ctx, defect }: { ctx: Ctx; defect: Defect }) {
+  const [msgs, setMsgs] = useState<{ id: number; body: string }[]>([]);
+  const [body, setBody] = useState("");
+  const [task, setTask] = useState("");
+  const load = () => api.get<{ id: number; kind: string; body: string }[]>(
+    `/api/defects/${defect.id}/messages`).then(
+    (all) => setMsgs(all.filter((m) => m.kind === "public")));
+  useEffect(() => { load(); }, [defect.id]);
+  return (
+    <Card title="客服：错误回告后的追加更正（不删除原回复）">
+      <p className="small muted">若此前回告有误，另发更正并建跟进任务；原公开回复保留可查。</p>
+      <Field label="原公开回复（可空）">
+        <select id="orig-msg">
+          <option value="">不关联具体回复</option>
+          {msgs.map((m) => <option key={m.id} value={m.id}>#{m.id} {m.body.slice(0, 40)}</option>)}
+        </select>
+      </Field>
+      <Field label="更正说明"><textarea value={body} onChange={(e) => setBody(e.target.value)} /></Field>
+      <Field label="跟进任务"><input value={task} onChange={(e) => setTask(e.target.value)}
+        placeholder="如 FU-14 权限路径独立修复" /></Field>
+      <button className="secondary" onClick={() => act(ctx, async () => {
+        const raw = (document.getElementById("orig-msg") as HTMLSelectElement).value;
+        await api.post(`/api/defects/${defect.id}/corrections`, {
+          original_message_id: raw ? Number(raw) : null, body, follow_up_task: task,
+        });
+        setBody(""); setTask(""); load();
+      }, "更正说明已追加，跟进任务已建立")}>追加更正说明</button>
+    </Card>
   );
 }
 

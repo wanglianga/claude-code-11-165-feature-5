@@ -19,6 +19,7 @@ def create_defect(db: Session, user: m.User, data) -> m.Defect:
         affected_versions=list(data.affected_versions),
         reporter_id=user.id,
         config=data.config,
+        error_code=getattr(data, "error_code", None),
         repro_steps=data.repro_steps,
         expected_result=data.expected_result,
         actual_result=data.actual_result,

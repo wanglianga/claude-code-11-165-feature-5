@@ -5,6 +5,7 @@ import {
 import { PlatformData } from "../store";
 import { Badge, Card, Field, Row } from "../ui";
 import { DefectQaPanel, DefectReleasePanel } from "./WorkflowPages";
+import { DefectGroupLinks } from "./GroupPages";
 
 type Ctx = { data: PlatformData; refresh: () => Promise<void>; notify: (m: string) => void };
 
@@ -24,7 +25,7 @@ export function DefectsPage(ctx: Ctx & { onOpen: (id: number) => void }) {
   const { data } = ctx;
   const [form, setForm] = useState({
     product_id: data.products[0]?.id ?? 1,
-    title: "", affected: "2.3.0, 2.4.0", config: "",
+    title: "", affected: "2.3.0, 2.4.0", config: "", error_code: "",
     repro: "", expected: "", actual: "",
   });
   const isReporter = data.me.role === "reporter";
@@ -62,6 +63,9 @@ export function DefectsPage(ctx: Ctx & { onOpen: (id: number) => void }) {
           <Field label="环境配置"><input value={form.config}
             onChange={(e) => setForm({ ...form, config: e.target.value })}
             placeholder="如 iOS 18 Safari" /></Field>
+          <Field label="错误码（可空；重复候选对照维度）"><input value={form.error_code}
+            onChange={(e) => setForm({ ...form, error_code: e.target.value })}
+            placeholder="如 E-503-SAVE" /></Field>
           <Field label="复现步骤"><textarea value={form.repro}
             onChange={(e) => setForm({ ...form, repro: e.target.value })} /></Field>
           <Row>
@@ -73,7 +77,8 @@ export function DefectsPage(ctx: Ctx & { onOpen: (id: number) => void }) {
           <button onClick={() => act(ctx, async () => api.post("/api/defects", {
             product_id: form.product_id, title: form.title,
             affected_versions: form.affected.split(",").map((s) => s.trim()).filter(Boolean),
-            config: form.config, repro_steps: form.repro,
+            config: form.config, error_code: form.error_code || null,
+            repro_steps: form.repro,
             expected_result: form.expected, actual_result: form.actual,
           }), "缺陷已提交")}>提交缺陷</button>
         </Card>
@@ -86,7 +91,7 @@ export function DefectsPage(ctx: Ctx & { onOpen: (id: number) => void }) {
 
 export function DefectDetailPage(ctx: Ctx & { defect: Defect; onBack: () => void }) {
   const { data, defect } = ctx;
-  const [tab, setTab] = useState<"repro" | "discussion" | "attachment" | "qa" | "release">("repro");
+  const [tab, setTab] = useState<"repro" | "discussion" | "attachment" | "qa" | "release" | "group">("repro");
   const product = data.products.find((p) => p.id === defect.product_id) as Product;
   const changes = data.builds; // builds carry defect_id
   const defectBuilds = data.builds.filter((b) => b.defect_id === defect.id);
@@ -105,16 +110,17 @@ export function DefectDetailPage(ctx: Ctx & { defect: Defect; onBack: () => void
               {v} {cov?.covered ? "✓已有匹配安装" : "仍受影响"}</span>;
           })}</div>
           <div className="k">配置</div><div>{defect.config || "—"}</div>
+          <div className="k">错误码</div><div className="mono">{defect.error_code || "—"}</div>
           <div className="k">复现步骤</div><div style={{ whiteSpace: "pre-wrap" }}>{defect.repro_steps}</div>
           <div className="k">期待结果</div><div>{defect.expected_result}</div>
           <div className="k">实际结果</div><div>{defect.actual_result}</div>
           {defect.close_note && <><div className="k">关闭说明</div><div>{defect.close_note}</div></>}
         </div>
         <div className="tabs" style={{ margin: "12px 0 0" }}>
-          {(["repro", "discussion", "attachment", "qa", "release"] as const).map((t) => (
+          {(["repro", "discussion", "attachment", "qa", "release", "group"] as const).map((t) => (
             <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
               { { repro: "复现分诊", discussion: "讨论/回复", attachment: "附件授权",
-                  qa: "QA 与构建", release: "安装与回告" }[t] }
+                  qa: "QA 与构建", release: "安装与回告", group: "关联/撤回" }[t] }
             </button>
           ))}
         </div>
@@ -125,6 +131,7 @@ export function DefectDetailPage(ctx: Ctx & { defect: Defect; onBack: () => void
       {tab === "attachment" && <AttachmentPanel ctx={ctx} defect={defect} />}
       {tab === "qa" && <DefectQaPanel ctx={ctx} defect={defect} product={product} builds={defectBuilds} />}
       {tab === "release" && <DefectReleasePanel ctx={ctx} defect={defect} builds={defectBuilds} />}
+      {tab === "group" && <DefectGroupLinks ctx={ctx} defect={defect} />}
     </div>
   );
 }

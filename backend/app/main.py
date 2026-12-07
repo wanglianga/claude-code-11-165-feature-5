@@ -23,6 +23,7 @@ from .services import builds as svc_builds
 from .services import qa as svc_qa
 from .services import runner
 from .services import release as svc_release
+from .services import groups as svc_groups
 from .services.common import log
 
 app = FastAPI(title="软件缺陷与验收构建协作平台", version="1.0.0")
@@ -367,7 +368,7 @@ def approve(build_id: int, data: s.ApproveIn, db: Session = Depends(get_db),
             user: m.User = Depends(current_user)):
     b = _get(m.Build, build_id, db)
     try:
-        svc_release.approve_candidate(db, user, b.id, data.note)
+        svc_release.approve_candidate(db, user, b.id, data.note, data.scope_configs)
     except Exception as exc:  # noqa: BLE001
         return _raise(exc)
     return ser.build_dict(db, b)
@@ -400,6 +401,217 @@ def support_close(defect_id: int, version: str, db: Session = Depends(get_db),
         return _raise(exc)
 
 
+# --- 重复缺陷关联与拆分 --------------------------------------------------------
+
+@app.get("/api/defects/{defect_id}/duplicate-candidates")
+def duplicate_candidates(defect_id: int, db: Session = Depends(get_db),
+                         user: m.User = Depends(current_user)):
+    d = _get(m.Defect, defect_id, db)
+    try:
+        return svc_groups.suggest_candidates(db, user, d)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+
+
+@app.post("/api/groups", status_code=201)
+def create_group(data: s.GroupCreateIn, db: Session = Depends(get_db),
+                 user: m.User = Depends(current_user)):
+    try:
+        g = svc_groups.create_group(db, user, data)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+    return ser.group_detail(db, g)
+
+
+@app.get("/api/groups")
+def list_groups(db: Session = Depends(get_db), user: m.User = Depends(current_user)):
+    if user.customer is not None:
+        # 关联组是内部对象：报告人查询返回空，不泄露任何跨客户协作信息
+        return []
+    rows = db.execute(select(m.DefectGroup).order_by(m.DefectGroup.id)).scalars().all()
+    return [ser.group_brief(db, g) for g in rows]
+
+
+@app.get("/api/groups/{group_id}")
+def get_group(group_id: int, db: Session = Depends(get_db),
+              user: m.User = Depends(current_user)):
+    if user.customer is not None:
+        raise HTTPException(403, "关联组为内部协作对象，报告人不可见")
+    return ser.group_detail(db, _get(m.DefectGroup, group_id, db))
+
+
+@app.post("/api/groups/{group_id}/opinions", status_code=201)
+def add_group_opinion(group_id: int, data: s.GroupOpinionIn,
+                      db: Session = Depends(get_db),
+                      user: m.User = Depends(current_user)):
+    try:
+        svc_groups.add_opinion(db, user, group_id, data)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+    return ser.group_detail(db, _get(m.DefectGroup, group_id, db))
+
+
+@app.post("/api/groups/{group_id}/members/{defect_id}/review")
+def review_member(group_id: int, defect_id: int, data: s.GroupReviewIn,
+                  db: Session = Depends(get_db),
+                  user: m.User = Depends(current_user)):
+    try:
+        svc_groups.review_membership(db, user, group_id, defect_id,
+                                     data.verdict, data.note)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+    return ser.group_detail(db, _get(m.DefectGroup, group_id, db))
+
+
+@app.post("/api/groups/{group_id}/summaries", status_code=201)
+def create_summary(group_id: int, data: s.SummaryCreateIn,
+                   db: Session = Depends(get_db),
+                   user: m.User = Depends(current_user)):
+    try:
+        svc_groups.create_summary(db, user, group_id, data)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+    return ser.group_detail(db, _get(m.DefectGroup, group_id, db))
+
+
+@app.post("/api/summaries/{summary_id}/approve")
+def approve_summary(summary_id: int, db: Session = Depends(get_db),
+                    user: m.User = Depends(current_user)):
+    try:
+        s = svc_groups.approve_summary(db, user, summary_id)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+    return ser.group_detail(db, _get(m.DefectGroup, s.group_id, db))
+
+
+@app.post("/api/summaries/{summary_id}/disclose", status_code=201)
+def disclose_summary(summary_id: int, data: s.SummaryDiscloseIn,
+                     db: Session = Depends(get_db),
+                     user: m.User = Depends(current_user)):
+    try:
+        svc_groups.disclose_summary(db, user, summary_id, data.shared_with_customer)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+    s = _get(m.SanitizedSummary, summary_id, db)
+    return ser.group_detail(db, _get(m.DefectGroup, s.group_id, db))
+
+
+@app.post("/api/summaries/{summary_id}/flag")
+def flag_summary(summary_id: int, data: s.SummaryFlagIn,
+                 db: Session = Depends(get_db),
+                 user: m.User = Depends(current_user)):
+    try:
+        svc_groups.flag_summary(db, user, summary_id, data.reason)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+    s = _get(m.SanitizedSummary, summary_id, db)
+    return ser.group_detail(db, _get(m.DefectGroup, s.group_id, db))
+
+
+@app.post("/api/fix-masters", status_code=201)
+def create_master(data: s.MasterCreateIn, db: Session = Depends(get_db),
+                  user: m.User = Depends(current_user)):
+    try:
+        fm = svc_groups.create_master(db, user, data)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+    return ser.master_detail(db, fm)
+
+
+@app.get("/api/fix-masters")
+def list_masters(db: Session = Depends(get_db), user: m.User = Depends(current_user)):
+    if user.customer is not None:
+        return []
+    rows = db.execute(select(m.FixMaster).order_by(m.FixMaster.id)).scalars().all()
+    return [ser.master_detail(db, fm) for fm in rows]
+
+
+@app.get("/api/fix-masters/{master_id}")
+def get_master(master_id: int, db: Session = Depends(get_db),
+               user: m.User = Depends(current_user)):
+    if user.customer is not None:
+        raise HTTPException(403, "修复主项为内部对象，报告人不可见")
+    return ser.master_detail(db, _get(m.FixMaster, master_id, db))
+
+
+@app.post("/api/fix-masters/adopt-evidence", status_code=201)
+def adopt_evidence(data: s.EvidenceAdoptIn, db: Session = Depends(get_db),
+                   user: m.User = Depends(current_user)):
+    try:
+        svc_groups.adopt_evidence(db, user, data)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+    return ser.master_detail(db, _get(m.FixMaster, data.master_id, db))
+
+
+@app.post("/api/fix-masters/{master_id}/mappings", status_code=201)
+def add_mapping(master_id: int, data: s.MasterMappingIn,
+                db: Session = Depends(get_db),
+                user: m.User = Depends(current_user)):
+    try:
+        svc_groups.add_mapping(db, user, master_id, data.defect_id, data.config_key)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+    return ser.master_detail(db, _get(m.FixMaster, master_id, db))
+
+
+@app.post("/api/fix-masters/accept-config")
+def accept_config(data: s.ConfigAcceptIn, db: Session = Depends(get_db),
+                  user: m.User = Depends(current_user)):
+    try:
+        svc_groups.accept_config(db, user, data)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+    return ser.master_detail(db, _get(m.FixMaster, data.master_id, db))
+
+
+@app.post("/api/groups/{group_id}/members/{defect_id}/rejudge")
+def rejudge_member(group_id: int, defect_id: int, data: s.RejudgeIn,
+                   db: Session = Depends(get_db),
+                   user: m.User = Depends(current_user)):
+    try:
+        svc_groups.rejudge_membership(db, user, group_id, defect_id, data)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+    return ser.group_detail(db, _get(m.DefectGroup, group_id, db))
+
+
+@app.post("/api/defects/{defect_id}/withdraw")
+def withdraw_defect(defect_id: int, data: s.WithdrawIn,
+                    db: Session = Depends(get_db),
+                    user: m.User = Depends(current_user)):
+    d = _get(m.Defect, defect_id, db)
+    try:
+        svc_groups.withdraw_report(db, user, d, data.note)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+    return ser.defect_detail(db, d)
+
+
+@app.post("/api/defects/{defect_id}/affected-versions")
+def add_versions(defect_id: int, data: s.NewVersionsIn,
+                 db: Session = Depends(get_db),
+                 user: m.User = Depends(current_user)):
+    d = _get(m.Defect, defect_id, db)
+    try:
+        svc_groups.add_affected_version(db, user, d, data.versions)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+    return ser.defect_detail(db, d)
+
+
+@app.post("/api/defects/{defect_id}/corrections", status_code=201)
+def add_correction(defect_id: int, data: s.CorrectionIn,
+                   db: Session = Depends(get_db),
+                   user: m.User = Depends(current_user)):
+    d = _get(m.Defect, defect_id, db)
+    try:
+        n = svc_groups.add_correction_notice(db, user, d, data)
+    except Exception as exc:  # noqa: BLE001
+        return _raise(exc)
+    return ser.correction_dict(db, n)
+
+
 # --- 事件日志 ----------------------------------------------------------------
 
 @app.get("/api/events")
@@ -413,6 +625,6 @@ def list_events(db: Session = Depends(get_db), user: m.User = Depends(current_us
 
 # --- 前端静态资源（构建后挂载） -----------------------------------------------
 
-DIST = os.environ.get("APP_FRONTEND_DIST", "/workspace/165/frontend/dist")
+DIST = os.environ.get("APP_FRONTEND_DIST", "/workspace/165-feature-5/frontend/dist")
 if os.path.isdir(DIST):
     app.mount("/", StaticFiles(directory=DIST, html=True), name="frontend")

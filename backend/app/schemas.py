@@ -18,6 +18,7 @@ class DefectCreate(BaseModel):
     title: str
     affected_versions: list[str]
     config: str = ""
+    error_code: str | None = None
     repro_steps: str
     expected_result: str
     actual_result: str
@@ -103,6 +104,8 @@ class TimeoutResolveIn(BaseModel):
 
 class ApproveIn(BaseModel):
     note: str = ""
+    # 按配置范围批准（集中式主项）；为空=全必验配置的整构建批准（旧链路）
+    scope_configs: list[str] | None = None
 
 
 class InstallIn(BaseModel):
@@ -110,6 +113,8 @@ class InstallIn(BaseModel):
     target_customer: str
     target_version: str
     requested_config: str
+    # 本次安装回证的成员报告；为空时回证构建挂靠的锚点报告
+    defect_id: int | None = None
     # 模拟目标机实际回传（允许故意装错以演示 mismatch）
     returned_build_no: str | None = None
     returned_config: str | None = None
@@ -118,3 +123,87 @@ class InstallIn(BaseModel):
 
 class ClockTickIn(BaseModel):
     minutes: int = 1
+
+
+# --- 重复缺陷关联与拆分 --------------------------------------------------------
+
+class GroupCreateIn(BaseModel):
+    title: str = ""
+    member_defect_ids: list[int]
+
+
+class GroupOpinionIn(BaseModel):
+    defect_id: int | None = None
+    opinion: str  # merge | keep_separate
+    reason: str = ""
+
+
+class GroupReviewIn(BaseModel):
+    verdict: str  # confirmed | undetermined | rejected
+    note: str = ""
+
+
+class SummaryCreateIn(BaseModel):
+    source_defect_id: int
+    body: str
+
+
+class SummaryDiscloseIn(BaseModel):
+    shared_with_customer: str
+
+
+class SummaryFlagIn(BaseModel):
+    reason: str
+
+
+class MasterMappingItem(BaseModel):
+    defect_id: int
+    config_key: str
+
+
+class MasterCreateIn(BaseModel):
+    group_id: int
+    anchor_defect_id: int
+    title: str = ""
+    mappings: list[MasterMappingItem]
+
+
+class MasterMappingIn(BaseModel):
+    defect_id: int
+    config_key: str
+
+
+class EvidenceAdoptIn(BaseModel):
+    master_id: int
+    defect_id: int
+    build_id: int
+    run_id: int | None = None
+    config_key: str
+    note: str = ""
+
+
+class ConfigAcceptIn(BaseModel):
+    master_id: int
+    build_id: int
+    run_id: int | None = None
+    config_key: str
+    note: str = ""
+
+
+class RejudgeIn(BaseModel):
+    reason: str
+    new_work_title: str = ""
+
+
+class WithdrawIn(BaseModel):
+    note: str = ""
+
+
+class NewVersionsIn(BaseModel):
+    versions: list[str]
+
+
+class CorrectionIn(BaseModel):
+    original_message_id: int | None = None
+    body: str
+    follow_up_task: str

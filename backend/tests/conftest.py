@@ -45,6 +45,19 @@ def make_defect(client, versions=("2.3.0", "2.4.0"), title="导出报表在移�
     return r.json()
 
 
+def make_defect_as(client, user, *, title, error_code=None, config="",
+                   versions=("2.4.0",), repro="1. 打开报表\n2. 点击保存",
+                   actual="点击保存无反应"):
+    """任意报告人报缺，可带结构化错误码与配置（A/B/C 样例用）。"""
+    r = client.post("/api/defects", headers=auth(user), json={
+        "product_id": 1, "title": title, "affected_versions": list(versions),
+        "config": config, "error_code": error_code,
+        "repro_steps": repro, "expected_result": "保存成功并提示",
+        "actual_result": actual})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
 def passing_edition(inputs: dict[str, str]) -> dict:
     """三个配置都产出与预期一致的虚构代码行为。"""
     return {k: {v: v + "::OK"} for k, v in inputs.items()}

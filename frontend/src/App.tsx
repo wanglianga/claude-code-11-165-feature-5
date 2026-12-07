@@ -4,19 +4,21 @@ import { tick, usePlatformData } from "./store";
 import { Badge, Card, ErrorBox } from "./ui";
 import { EnvironmentPanel } from "./components/EnvironmentPanel";
 import { DefectDetailPage, DefectsPage } from "./components/DefectPages";
+import { GroupsPage } from "./components/GroupPages";
 import {
   EventsPage, InstallationsPage, RunsPage,
 } from "./components/WorkflowPages";
 
 const TABS: { key: TabKey; label: string; roles: string[] }[] = [
   { key: "defects", label: "缺陷与公开回复", roles: ["reporter", "developer", "qa", "release", "support"] },
+  { key: "groups", label: "重复关联与拆分", roles: ["developer", "qa", "release", "support"] },
   { key: "runs", label: "QA 环境与证据", roles: ["qa", "developer", "release", "support"] },
   { key: "env", label: "环境槽位/协议", roles: ["qa", "developer", "release", "support"] },
   { key: "install", label: "候选与目标安装", roles: ["release", "support", "qa"] },
   { key: "events", label: "事件历史", roles: ["developer", "qa", "release", "support"] },
 ];
 
-type TabKey = "defects" | "runs" | "env" | "install" | "events";
+type TabKey = "defects" | "groups" | "runs" | "env" | "install" | "events";
 
 export default function App() {
   const [name, setName] = useState(getUser());
@@ -111,6 +113,8 @@ function Shell({ name, onLogout }: { name: string; onLogout: () => void }) {
             onBack={() => setOpenDefect(null)} />
         ) : tab === "defects" ? (
           <DefectsPage {...ctx} onOpen={setOpenDefect} />
+        ) : tab === "groups" ? (
+          <GroupsPage ctx={ctx} />
         ) : tab === "runs" ? (
           <RunsPage ctx={ctx} />
         ) : tab === "env" ? (

@@ -8,10 +8,17 @@ from ..db import clock
 from .. import models as m
 from .common import log, next_no, current_support_revision
 from .builds import build_qa_summary
+from . import groups as svc_groups
 
 
-def approve_candidate(db: Session, user: m.User, build_id: int, note: str) -> m.Build:
-    """全部必验项对**同一构建**通过、且支持配置集合未在批准前变化，发布员才可批准。"""
+def approve_candidate(db: Session, user: m.User, build_id: int, note: str,
+                      scope_configs: list[str] | None = None) -> m.Build:
+    """全部必验项对**同一构建**通过、且支持配置集合未在批准前变化，发布员才可批准。
+
+    scope_configs 非空时为**按配置范围批准**（集中式主项：配置 1 绿灯不流到
+    配置 2）：只要求范围内配置在本构建通过，并在构建上冻结批准范围；
+    不产生“整构建全配置通过”的语义。
+    """
     if user.role != "release":
         raise PermissionError("只有发布员可以批准修复候选")
     build = db.get(m.Build, build_id)
@@ -21,6 +28,29 @@ def approve_candidate(db: Session, user: m.User, build_id: int, note: str) -> m.
         raise ValueError("该构建已批准，不可重复批准")
 
     summary = build_qa_summary(db, build)
+
+    if scope_configs:
+        scope = list(dict.fromkeys(scope_configs))
+        unknown = [k for k in scope if k not in build.required_configs]
+        if unknown:
+            raise ValueError(f"批准范围含构建快照外配置：{unknown}")
+        blocking = [k for k in scope
+                    if summary["per_config"].get(k, {}).get("state") != "passed"]
+        if blocking:
+            raise PermissionError(
+                f"按范围批准被拒：配置 {blocking} 在 {build.build_no} 上没有同构建通过证据；"
+                "未通过配置保持阻塞，不能借其他配置的绿灯放行")
+        build.candidate_state = "approved"
+        build.scope_configs = scope
+        build.candidate_note = note or f"按配置范围批准：{scope}（其余配置未放行）"
+        build.approved_at = clock.now()
+        log(db, "release",
+            f"{build.build_no} 按范围 {scope} 批准：仅这些配置可用于成员报告安装，"
+            "范围外配置（及其客户）保持阻塞，主项绿灯不会一键关全部",
+            user.id, {"build_id": build.id, "scope": scope})
+        db.commit()
+        return build
+
     if not summary["all_passed"]:
         raise PermissionError(
             "存在未通过/缺失/待查的必验配置，不能批准："
@@ -38,6 +68,7 @@ def approve_candidate(db: Session, user: m.User, build_id: int, note: str) -> m.
     build.candidate_state = "approved"
     build.candidate_note = note or "全部必验配置对同一构建通过，批准为候选"
     build.approved_at = clock.now()
+    build.scope_configs = list(build.required_configs)
     defect = db.get(m.Defect, build.defect_id)
     defect.status = "CANDIDATE_APPROVED"
     log(db, "release",
@@ -48,7 +79,12 @@ def approve_candidate(db: Session, user: m.User, build_id: int, note: str) -> m.
 
 
 def simulate_install(db: Session, user: m.User, data) -> m.Installation:
-    """模拟目标机安装，回传真实构建号与配置；不操作任何真实机器/仓库。"""
+    """模拟目标机安装，回传真实构建号与配置；不操作任何真实机器/仓库。
+
+    defect_id 指定本次安装要回证的**成员报告**（集中式主项下每个客户各自登记）。
+    未指定时回证构建挂靠的锚点报告（兼容单缺陷旧链路）。无论哪条链路，
+    关闭前都过 report_install_gate：配置验收未通过/证据未采用一律拒绝。
+    """
     if user.role != "release":
         raise PermissionError("只有发布员可以登记目标安装")
     build = db.get(m.Build, data.build_id)
@@ -56,6 +92,19 @@ def simulate_install(db: Session, user: m.User, data) -> m.Installation:
         raise LookupError("构建不存在")
     if build.candidate_state != "approved":
         raise PermissionError("只能安装已批准候选；未批准构建不得部署")
+
+    target_defect = (db.get(m.Defect, data.defect_id)
+                     if getattr(data, "defect_id", None)
+                     else db.get(m.Defect, build.defect_id))
+    if target_defect is None:
+        raise LookupError("安装回证的目标报告不存在")
+    # 先过主项门禁：该报告在此配置上的验收必须已通过且证据已被明确采用
+    # （配置 2 未验收时，客户 C 在此即被拦下，而不是被泛化的范围提示挡回）
+    svc_groups.report_install_gate(db, build, target_defect, data.requested_config)
+    if build.scope_configs is not None and data.requested_config not in build.scope_configs:
+        raise PermissionError(
+            f"{build.build_no} 仅按范围 {build.scope_configs} 批准；"
+            f"配置 {data.requested_config} 不在放行范围，不能据此安装回证")
 
     inst = m.Installation(
         install_no=next_no(db, m.Installation, "install_no", "INST"),
@@ -86,18 +135,19 @@ def simulate_install(db: Session, user: m.User, data) -> m.Installation:
     db.flush()
 
     if inst.state == "success" and inst.matched:
-        _apply_version_closure(db, build, inst)
+        _apply_version_closure(db, build, inst, target_defect)
     log(db, "install",
         f"{inst.install_no} 目标 {data.target_customer}@{data.target_version} "
-        f"状态 {inst.state}（匹配={inst.matched}）",
-        user.id, {"installation_id": inst.id, "matched": inst.matched})
+        f"状态 {inst.state}（匹配={inst.matched}，回证报告 {target_defect.key}）",
+        user.id, {"installation_id": inst.id, "matched": inst.matched,
+                  "defect_id": target_defect.id})
     db.commit()
     return inst
 
 
-def _apply_version_closure(db: Session, build: m.Build, inst: m.Installation) -> None:
+def _apply_version_closure(db: Session, build: m.Build, inst: m.Installation,
+                           defect: m.Defect) -> None:
     """只关闭安装覆盖到的目标版本；其他旧版本继续显示为受影响。"""
-    defect = db.get(m.Defect, build.defect_id)
     closure = m.DefectClosure(
         defect_id=defect.id, version_from=inst.target_version,
         version_to=inst.target_version, installation_id=inst.id,

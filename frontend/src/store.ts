@@ -1,5 +1,5 @@
 import {
-  api, Build, Defect, EventLog, Installation, Product, ProtocolInfo,
+  api, Build, Defect, DefectGroup, EventLog, Installation, Product, ProtocolInfo,
   Run, Slot, User,
 } from "./api";
 import { useCallback, useEffect, useState } from "react";
@@ -13,6 +13,7 @@ export interface PlatformData {
   runs: Run[];
   slots: Slot[];
   installations: Installation[];
+  groups: DefectGroup[];
   events: EventLog[];
   protocol: ProtocolInfo;
   clock: number;
@@ -26,7 +27,7 @@ export function usePlatformData(userName: string) {
     if (!userName) return;
     try {
       const [me, users, products, defects, builds, runs, slots,
-        installations, events, protocol, clock] = await Promise.all([
+        installations, groups, events, protocol, clock] = await Promise.all([
         api.get<User>("/api/me"),
         api.get<User[]>("/api/users"),
         api.get<Product[]>("/api/products"),
@@ -35,13 +36,14 @@ export function usePlatformData(userName: string) {
         api.get<Run[]>("/api/runs"),
         api.get<Slot[]>("/api/slots"),
         api.get<Installation[]>("/api/installations"),
+        api.get<DefectGroup[]>("/api/groups"),
         api.get<EventLog[]>("/api/events?limit=300"),
         api.get<ProtocolInfo>("/api/protocol"),
         api.get<{ sim_minute: number }>("/api/clock"),
       ]);
       setData({
         me, users, products, defects, builds, runs, slots,
-        installations, events, protocol, clock: clock.sim_minute,
+        installations, groups, events, protocol, clock: clock.sim_minute,
       });
       setError(null);
     } catch (e) {

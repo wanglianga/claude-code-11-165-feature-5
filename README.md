@@ -1,14 +1,55 @@
 # 软件缺陷与验收构建协作平台
 
-一个把**缺陷报告 → 修复改动 → 不可变构建 → 按支持配置验收 → 候选批准 → 真实安装回证 → 客服回告**
-串成一条证据链的多角色协作平台。核心立场：
+一个把**缺陷报告 → 重复缺陷关联判定 → 修复改动 → 不可变构建 → 按支持配置验收 →
+候选批准 → 真实安装回证 → 客服回告**串成一条证据链的多角色协作平台。核心立场：
 
 > 开发者把缺陷点成“已修复”、QA 在某个构建上通过，都**不等于**用户正在用的版本已经修好；
 > 只有发布员确认目标机**实际安装了匹配的已批准构建**，客服才能就该版本对外回告。
+> 同理，内部修复主项在某个配置上绿灯，**不等于**另一配置的客户已经解决。
 
 技术栈：**React 18 + TypeScript（Vite）多角色界面 / FastAPI 业务后端 / SQLite 持久化 /
 本地环境模拟端（模拟时钟 + 环境槽位 + 可执行虚构测试）**。平台不操作任何真实代码仓库或生产机器，
 所有“代码行为、构建、安装”都是本地虚构事实。
+
+---
+
+## 0. 重复缺陷关联与拆分（本次特性）
+
+客服会收到标题相似的多份报告，但**标题相似不等于同根因**，贸然合并会暴露他人私密截图、
+还可能过早告诉第三个客户“已修好”。平台为此实现一条受控的关联—确认—协作—拆分链路。
+
+**内部协作组织（按题意只实现一种）：集中式内部修复主项。**
+
+- 关联组（GRP-n）只持有**关联关系与判定留痕**；每份报告保留自己的客户、受影响版本配置、
+  公开回复、附件权限与安装关闭事实，绝不因同组而合并。
+- 系统按**标题 / 错误码 / 复现片段**三维度给出候选打分（`DuplicateCandidate`），**只提建议**；
+  客服/QA 可提议组（成员一律 `pending`），只有**技术负责人（QA）**凭明确复现、构建与配置
+  证据才能 `confirmed`，证据不足保 `undetermined`，发现不同根因 `rejected`。两个处理人可给出
+  相反合组意见，全部留痕但不替代负责人判定。
+- 开发者在确认组上建立**一个内部修复主项 FM-n**：集中开发一处，成员报告作为隔离的
+  **子验收**（`ConfigAcceptance`，每个支持配置一条）与**配置映射**（`ReportConfigMapping`）。
+  主项绿灯**不会一键关闭任何报告**。
+- 同一构建/QA 证据被某份报告使用前，必须逐报告**明确采用**（`EvidenceAdoption`），
+  不因子验收通过而自动继承。
+- 构建支持**按配置范围批准**（`scope_configs`）：只在范围内放行，范围外配置的客户保持阻塞。
+- **跨客户共享只允许经批准去敏的复现摘要**（`SanitizedSummary`），每次披露落账；事后发现
+  残留客户标记即停用并记录实际披露，不声称“删摘要能消除对方记忆”。原附件仍逐人授权，
+  不随同组自动互见。
+- **改判另因**：负责人有理由把成员迁出（`removed`，历史行保留），停用其映射并建立新的
+  内部工作承接专属责任；其他成员仍需使用的公共构建/QA 证据**保留引用**，不剪走导致
+  A/B 历史无法解释。此前若已错误回告，只**追加更正说明 + 跟进任务**，不删除原回复。
+- 报告人可**撤回**自己的报告（`WITHDRAWN`），不关闭组内任何其他客户；**后补受影响版本**
+  会把合组判定打回 `pending` 按新范围重判，旧组号不覆盖未来版本。
+
+### 0.1 样例 A/B/C 的确定性行为（测试与演示均覆盖）
+
+三客户内部已核同根因，一份修复可覆盖；A/B 在配置 1（web-chrome）、C 在配置 2（web-safari）。
+集中式组织下为 **1 个主项、2 个配置验收、3 条报告映射**，元数据与客户回复仍各自独立。
+
+- 当构建**只在配置 1 通过**时：A/B 可继续各自安装并独立关闭；C 的配置 2 验收仍阻塞，
+  其安装/回告被后端**拒绝**，不会因主项部分绿灯而被告知已解决。
+- 随后 C 的复现证实实际由**另一权限路径**导致：负责人改判迁出 C，建立新内部工作并迁出
+  C 的专属责任；A/B 仍在用的公共证据保留引用；C 若收过错误回告则追加更正与跟进任务。
 
 ---
 
@@ -64,16 +105,20 @@
 ├── backend/
 │   ├── app/
 │   │   ├── main.py          # FastAPI 路由（演示级 X-User-Name 认证 + 静态托管前端）
-│   │   ├── models.py        # SQLAlchemy 模型（构建/结果/安装只增不可变）
+│   │   ├── models.py        # SQLAlchemy 模型（构建/结果/安装只增不可变；关联组/主项/去敏摘要）
 │   │   ├── schemas.py       # Pydantic 请求模式
 │   │   ├── db.py            # SQLite 引擎 + 模拟时钟
-│   │   ├── seed.py          # 多角色账号 / 产品 / 三配置 / 三槽种子
+│   │   ├── seed.py          # 多角色账号（含第三客户 carol）/ 产品 / 三配置 / 三槽种子
 │   │   ├── worker.py        # 后台节拍：推进模拟分钟并驱动调度
-│   │   ├── serializers.py   # 只读视图，派生状态来自当前有效证据
-│   │   └── services/        # defects / builds / qa / runner / release 领域服务
-│   ├── tests/               # pytest，28 个用例
-│   └── scripts/demo.py      # 端到端演示脚本（13 个场景）
+│   │   ├── serializers.py   # 只读视图，派生状态来自当前有效证据（含组/主项/拆组预览）
+│   │   └── services/        # defects / groups / builds / qa / runner / release 领域服务
+│   │       └── groups.py    # 候选打分、负责人判定、去敏摘要、修复主项、改判拆分、撤回/重判
+│   ├── tests/               # pytest，38 个用例（含 test_duplicate_groups.py 10 个关联拆分用例）
+│   └── scripts/
+│       ├── demo.py          # 基线端到端演示（13 个场景）
+│       └── demo_groups.py   # 关联拆分端到端演示（A/B/C + 权限路径 D，11 个场景）
 ├── frontend/                # React + TS + Vite 多角色界面
+│   └── src/components/GroupPages.tsx  # 候选对照/判定/去敏摘要/主项协作/客户进度/拆组预览
 ├── Dockerfile               # 多阶段：构建前端 → FastAPI 一体镜像
 └── docker-compose.yml       # 一键启动
 ```
@@ -102,7 +147,7 @@ SQLite 数据文件位于卷内 `/data/app.db`。`APP_TICK_SECONDS` 控制每个
 ### 5.1 后端
 
 ```bash
-cd /workspace/165/backend
+cd /workspace/165-feature-5/backend
 /opt/python-3.12/bin/python3 -m venv .venv
 source .venv/bin/activate
 pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r requirements.txt
@@ -113,7 +158,7 @@ APP_TICK_SECONDS=1000000 python -m uvicorn app.main:app --host 127.0.0.1 --port 
 ### 5.2 前端（开发热更新）
 
 ```bash
-cd /workspace/165/frontend
+cd /workspace/165-feature-5/frontend
 npm install --registry=https://registry.npmmirror.com
 npm run dev          # http://localhost:5173 ，/api 自动代理到 127.0.0.1:8000
 ```
@@ -139,13 +184,14 @@ curl -X POST http://127.0.0.1:8000/api/clock/tick \
 
 | 账号 | 角色 | 说明 |
 | --- | --- | --- |
-| `alice` | reporter 报告人 | 客户 Acme |
-| `bob` | reporter 报告人 | 客户 Globex（用于跨客户附件） |
-| `devlin` | developer 开发者 | 内部 |
-| `devra` | developer 开发者 | 内部（演示两个开发者各出构建） |
-| `quinn` | qa 测试 | 内部，写用例/发起运行/超时定论/改支持集合 |
-| `rita` | release 发布员 | 内部，批准候选/登记模拟安装 |
-| `sam` | support 客服 | 内部，公开回复/回告门禁 |
+| `alice` | reporter 报告人 | 客户 Acme（样例 A） |
+| `bob` | reporter 报告人 | 客户 Globex（样例 B，用于跨客户附件） |
+| `carol` | reporter 报告人 | 客户 Initech（样例 C，配置 2，后改判权限路径） |
+| `devlin` | developer 开发者 | 内部，建立修复主项/构建 |
+| `devra` | developer 开发者 | 内部（演示相反合组意见、两个开发者各出构建） |
+| `quinn` | qa 测试/技术负责人 | 内部，合组确认/保未定/改判、用例/运行/去敏审批/支持集合 |
+| `rita` | release 发布员 | 内部，按范围/整构建批准候选、登记模拟安装 |
+| `sam` | support 客服 | 内部，候选对照、提议组、公开回复/更正、回告门禁 |
 
 认证为演示级请求头 `X-User-Name: <账号>`，角色与客户关系取自数据库种子用户。
 
@@ -153,52 +199,68 @@ curl -X POST http://127.0.0.1:8000/api/clock/tick \
 
 ## 7. 验证方式（仅列出本环境实际执行过的验证）
 
-### 7.1 后端单元/流程测试（实际执行：28 passed）
+### 7.1 后端单元/流程测试（实际执行：38 passed）
 
 ```bash
-cd /workspace/165/backend && source .venv/bin/activate
+cd /workspace/165-feature-5/backend && source .venv/bin/activate
 python -m pytest
 ```
 
-覆盖：报缺字段、复现失败待补、内部消息隔离、跨客户附件授权、构建不可变与 QA 不继承、
-共享串行 18 分钟/单槽、清场污染隔离失败、单配置失败阻断且保留其他证据、超时待查与恢复不重跑、
-迟回、排队等待、第二候选立即用第二槽、QA 改预期留痕、批准门禁、批准前配置变化阻断、
-装错目标不匹配、版本范围关闭、客服提前关闭被拒、两个开发者独立构建。
+基线 28 个用例覆盖：报缺字段、复现失败待补、内部消息隔离、跨客户附件授权、构建不可变与
+QA 不继承、共享串行 18 分钟/单槽、清场污染隔离失败、单配置失败阻断且保留其他证据、
+超时待查与恢复不重跑、迟回、排队等待、第二候选立即用第二槽、QA 改预期留痕、批准门禁、
+批准前配置变化阻断、装错目标不匹配、版本范围关闭、客服提前关闭被拒、两个开发者独立构建。
 
-### 7.2 端到端演示脚本（实际执行：13 个场景全部通过）
+新增 `test_duplicate_groups.py` 10 个用例覆盖题目要求的六类验证：
 
-先以独立演示库启动后端（见 5.1，`APP_DB_PATH` 可指向 `data/demo.db`），再：
+1. **同文不同根因**：候选只建议；客服无权合组；负责人 `rejected`/`undetermined`，被拒者不能进主项。
+2. **同根因不同配置**：构建只过配置 1 时含配置 2 的范围批准与 C 的安装均被拒，A/B 独立关闭、C 保阻塞。
+3. **两人相反合组意见**：merge / keep_separate 都留痕，成员仍待负责人按证据确认。
+4. **附件跨租户查询**：同组不互见、逐人授权不扩散、报告人整体看不到关联组与候选。
+5. **迟到验收**：配置 2 在新构建拿到真实通过证据、采用并验收前，C 始终阻塞；之后才放行关闭。
+6. **组内一报告改判**：迁出并建新内部工作、公共证据保引用、错误回告只追加更正、撤回不联动关闭。
+
+另含去敏摘要审批/披露/标记停用、后补受影响版本强制重判与映射暂停。
+
+### 7.2 端到端演示脚本（实际执行：两套均全部通过）
+
+先以独立演示库启动后端（见 5.1，用 `APP_DB_PATH` 指向 `data/demo-*.db`、`APP_DISABLE_WORKER=1`），再：
 
 ```bash
-cd /workspace/165/backend && source .venv/bin/activate
-python scripts/demo.py
+cd /workspace/165-feature-5/backend && source .venv/bin/activate
+# 基线 13 场景
+APP_BASE=http://127.0.0.1:8000 python scripts/demo.py
+# 关联拆分 11 场景（A/B/C + 权限路径 D）
+APP_BASE=http://127.0.0.1:8000 python scripts/demo_groups.py
 ```
 
-脚本通过真实 HTTP 调用驱动，打印每一步的状态与被拒原因，末尾输出三个槽位的最终状态。
+`demo_groups.py` 经真实 HTTP 驱动并打印每步被拒原因，末尾输出主项下每个客户的独立进度，
+可直接看到 A/B 已可安装、C 在改判前后分别为“验收阻塞/映射停用”，且环境槽位全部释放。
 
 ### 7.3 前端构建（实际执行：通过）
 
 ```bash
-cd /workspace/165/frontend && npm run build   # tsc 类型检查 + vite 构建成功
+cd /workspace/165-feature-5/frontend && npm run build   # tsc 类型检查 + vite 构建成功
 ```
 
 ### 7.4 界面手动验证路径
 
-1. `alice` 报缺 → `quinn` 先「复现失败·待补资料」再「复现成功」。
-2. `devlin` 发内部讨论、`sam` 发公开回复；切回 `alice` 确认看不到内部讨论。
-3. `bob` 上传 Globex 附件，`quinn` 授权给 `devlin`，验证未授权账号不可见。
-4. `devlin`/`devra` 各提交改动并生成构建；`quinn` 建三配置用例、发起运行，
-   分别注入迟回、清场污染、超时，在「QA 环境与证据」页观察状态与证据。
-5. 推进 18 分钟拿到全通过运行 → `rita` 批准 → 分别登记「装错目标」和「正确安装」，
-   观察缺陷从 `CANDIDATE_APPROVED` → `PARTIALLY_CLOSED` → `CLOSED`。
-6. 用 `sam` 在安装前后分别尝试回告，确认无安装事实时被拒。
-7. 在批准前用 `quinn` 修改支持配置集合，确认旧构建批准被阻断。
+1. `alice`/`bob`/`carol` 分别报“点保存没反应”（A/B 选 web-chrome、C 选 web-safari，带错误码）。
+2. `sam` 在「重复关联与拆分」看候选对照（三维度分数），勾选 A/B/C 提议组；`devlin`/`devra`
+   给相反意见；`quinn` 逐份确认同根因，对权限路径报告判“不同根因”。
+3. `bob` 上传 Globex 私密截图，确认 `carol`/未授权内部人不可见，`quinn` 授权后仅 `devlin` 可见。
+4. `sam` 提交去敏摘要 → `quinn` 批准 → 登记跨客户披露；再“标记残留客户信息”，确认后续共享被停、历史披露保留。
+5. `devlin` 建修复主项（3 报告映射、2 配置验收）；构建只让 chrome 通过 → A/B 采用证据、
+   `quinn` 验收 chrome、`rita` 按范围批准 → A/B 各自安装关闭，C 的 safari 安装被拒。
+6. 新构建补齐 safari 证据并验收后 C 才放行；或在「拆组预览」后由 `quinn` 改判 C 另因迁出，
+   `sam` 对 C 追加更正说明与跟进任务，确认原回告仍在。
+7. 报告人在缺陷详情「关联/撤回」页撤回报告或后补版本，观察组内其他客户不受影响、合组判定打回重判。
 
 ---
 
 ## 8. 数据与状态说明
 
-- SQLite 文件默认 `/workspace/165/data/app.db`（可用 `APP_DB_PATH` 覆盖）。
+- SQLite 文件默认 `/workspace/165-feature-5/data/app.db`（可用 `APP_DB_PATH` 覆盖）。
 - 构建、运行配置结果、安装事实、事件日志均为**只增**记录；界面看到的状态是依据
   **当前有效证据**实时推导（见 `services/builds.py::build_qa_summary`），历史行保留用于解释。
 - 本平台为全栈应用，按任务约定不强制提供 Swagger UI；FastAPI 默认的 `/docs` 仍可用于接口调试。
